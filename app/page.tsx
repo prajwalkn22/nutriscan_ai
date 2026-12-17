@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { BarChart3, Bell, Camera, Check, Droplets, Flame, History, ImagePlus, Leaf, Library, LoaderCircle, Plus, ScanLine, Search, ShieldCheck, Trash2, Utensils, Wheat, X, Zap } from 'lucide-react';
+import PlateScene from '@/components/PlateScene';
 import { REFERENCE, sampleMealItems, toFoodItem } from '@/lib/catalog';
 import { foodQuery } from '@/lib/food-labels';
 import { buildDayPlan, nextFoodSlot, reminderText, samplePastMeals, slotDueNow, type Person } from '@/lib/plan';
@@ -415,6 +416,7 @@ export default function Home() {
     setNotice('Meal saved on this device.');
   }
 
+  const selectedHit = LIBRARY.find((item) => item.id === selectedFoodId) ?? LIBRARY[0];
   const macroCards = [
     { label: 'Protein', value: totals.protein.toFixed(1), unit: 'g', foot: 'of 60 g', progress: Math.min(100, totals.protein / 60 * 100), icon: <Zap size={15} />, tone: 'violet' },
     { label: 'Carbs', value: totals.carbs.toFixed(1), unit: 'g', foot: 'of 250 g', progress: Math.min(100, totals.carbs / 250 * 100), icon: <Wheat size={15} />, tone: 'sky' },
@@ -498,11 +500,13 @@ export default function Home() {
                 onDrop={(event) => { event.preventDefault(); setDragOver(false); onFile(event.dataTransfer.files?.[0]); }}
                 onClick={() => { if (preview) setResultOpen(true); }}
               >
-                {preview ? <img ref={previewRef} className="preview-img" src={preview} alt="Meal to scan" /> : <div className="upload-copy">
-                  <div className="plate" aria-hidden="true"><i /><i /><i /><i /></div>
-                  <b>Drop a meal photo</b>
-                  <span>JPG, PNG or WEBP · up to 8 MB</span>
-                </div>}
+                {preview ? <img ref={previewRef} className="preview-img" src={preview} alt="Meal to scan" /> : <>
+                  <PlateScene scanning={loading} />
+                  <div className="upload-copy float">
+                    <b>Drop a meal photo</b>
+                    <span>JPG, PNG or WEBP · up to 8 MB</span>
+                  </div>
+                </>}
                 {loading && <div className="scanline" />}
                 {phase && <span className="stage-status pill">{phase}</span>}
                 {preview && <div className="veil"><span><Check size={14} /> {analysis ? 'Result ready' : 'Photo ready'}</span><button className="icon-btn" aria-label="Remove photo" onClick={(event) => { event.stopPropagation(); setPreview(''); setFile(null); setAnalysis(null); setResultOpen(false); }}><X size={16} /></button></div>}
@@ -544,24 +548,21 @@ export default function Home() {
         {tab === 'library' && <section className="discover">
           <div className="search-hero">
             <div className="kicker">USDA REFERENCE</div>
-            <h1>{LIBRARY.length} meals.<br />Ready to log.</h1>
-            <p className="lede">The first meal is already selected. Tap another to switch, then add it to the plate.</p>
+            <h1>One meal.<br />Ready to log.</h1>
+            <p className="lede">The first meal is already selected. Tap another in the menu to switch it.</p>
           </div>
           {error && <div className="warn">{error}</div>}
           <div className="pills">{POPULAR.map((name) => {
             const match = REFERENCE.find((entry) => entry.aliases.includes(name.toLowerCase()) || entry.name.toLowerCase().includes(name.toLowerCase()));
             return <button key={name} className={match?.id === selectedFoodId ? 'pill-btn on' : 'pill-btn'} onClick={() => match && setSelectedFoodId(match.id)}>{name}</button>;
           })}</div>
-          <div className="hit-grid">{LIBRARY.map((hit) => {
-            const selected = hit.id === selectedFoodId;
-            return <article key={hit.id} className={selected ? 'hit selected' : 'hit'} onClick={() => setSelectedFoodId(hit.id)}>
-              <div className="hit-kicker">{selected ? 'Selected' : sourceText(hit.dataSource)}</div>
-              <h3>{hit.name}</h3>
-              <div className="hit-kcal">{fmt(hit.calories)}<small>kcal</small></div>
-              <p>{hit.portion} · {hit.grams} g · P {hit.protein.toFixed(1)} · C {hit.carbs.toFixed(1)} · F {hit.fat.toFixed(1)}</p>
-              <button className="btn primary" onClick={() => addFood(hit)}>{selected ? 'Add selected meal' : 'Add to plate'}</button>
-            </article>;
-          })}</div>
+          {selectedHit && <article className="hit selected featured">
+            <div className="hit-kicker">Selected</div>
+            <h3>{selectedHit.name}</h3>
+            <div className="hit-kcal">{fmt(selectedHit.calories)}<small>kcal</small></div>
+            <p>{selectedHit.portion} · {selectedHit.grams} g · P {selectedHit.protein.toFixed(1)} · C {selectedHit.carbs.toFixed(1)} · F {selectedHit.fat.toFixed(1)}</p>
+            <button className="btn primary" onClick={() => addFood(selectedHit)}>Add selected meal</button>
+          </article>}
         </section>}
 
         {tab === 'diary' && <section className="panel">
