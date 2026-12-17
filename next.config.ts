@@ -1,3 +1,14 @@
 import type { NextConfig } from 'next';
-const nextConfig: NextConfig = { reactStrictMode: true };
+
+const nextConfig: NextConfig = {
+  reactStrictMode: true,
+  transpilePackages: ['@tensorflow/tfjs', '@tensorflow-models/mobilenet'],
+  webpack: (config, { isServer }) => {
+    if (!isServer) {
+      config.resolve.fallback = { ...(config.resolve.fallback || {}), fs: false, path: false, crypto: false };
+    }
+    return config;
+  },
+};
+
 export default nextConfig;

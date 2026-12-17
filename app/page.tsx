@@ -1,134 +1,546 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Apple, ArrowDownRight, ArrowUpRight, BarChart3, Bell, Camera, Check, ChevronDown, CircleHelp, Clock3, Flame, HeartPulse, History, ImagePlus, Leaf, LoaderCircle, Plus, ScanLine, Search, Settings2, ShieldCheck, Sparkles, Target, Trash2, Upload, Utensils, WandSparkles, X, Zap } from 'lucide-react';
-import type { FoodItem, Meal } from '@/lib/types';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { BarChart3, Bell, Camera, Check, Droplets, Flame, History, ImagePlus, Leaf, Library, LoaderCircle, Plus, ScanLine, Search, ShieldCheck, Trash2, Utensils, Wheat, X, Zap } from 'lucide-react';
+import { sampleMealItems } from '@/lib/catalog';
+import { foodQuery } from '@/lib/food-labels';
+import { fmt, scale } from '@/lib/scale';
+import type { FoodItem, Meal, MealSource } from '@/lib/types';
 
-const starter: FoodItem[] = [
-  { id: 'rice', name: 'Steamed rice', portion: '1 medium bowl', grams: 160, calories: 208, protein: 4.3, carbs: 45, fat: 0.4, fiber: 0.6 },
-  { id: 'dal', name: 'Toor dal', portion: '¾ cup', grams: 150, calories: 174, protein: 9.5, carbs: 24, fat: 4.2, fiber: 6.5 },
-  { id: 'veg', name: 'Mixed vegetable poriyal', portion: '½ cup', grams: 90, calories: 105, protein: 2.8, carbs: 12, fat: 5.2, fiber: 3.4 },
-  { id: 'curd', name: 'Plain curd', portion: '½ cup', grams: 100, calories: 61, protein: 3.5, carbs: 4.7, fat: 3.3, fiber: 0 }
-];
-const demoMeals: Meal[] = [{ id: 'demo-1', name: 'South Indian lunch', createdAt: new Date().toISOString(), items: starter, source: 'sample' }];
-const sum = (items: FoodItem[], key: keyof FoodItem) => items.reduce((a, b) => a + (Number(b[key]) || 0), 0);
-const fmt = (n: number) => Math.round(n).toLocaleString('en-IN');
+const POPULAR = ['Rice', 'Dal', 'Roti', 'Curd', 'Banana', 'Egg', 'Chicken', 'Mango', 'Pizza', 'Oats'];
+
+let modelPromise: Promise<{ classify: (img: HTMLImageElement, topk?: number) => Promise<Array<{ className: string; probability: number }>> }> | null = null;
+
+function loadModel() {
+  if (!modelPromise) {
+    const pending = (async () => {
+      const tf = await import('@tensorflow/tfjs');
+      await tf.ready();
+      const mobilenet = await import('@tensorflow-models/mobilenet');
+      return mobilenet.load({ version: 2, alpha: 0.75 });
+    })();
+    pending.catch(() => { modelPromise = null; });
+    modelPromise = pending;
+  }
+  return modelPromise;
+}
+
+function sum(items: FoodItem[], key: keyof FoodItem) {
+  return items.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+}
+
+function sourceText(source?: FoodItem['dataSource']) {
+  if (source === 'usda') return 'USDA live';
+  if (source === 'openfoodfacts') return 'Open Food Facts';
+  if (source === 'usda-reference') return 'USDA reference';
+  if (source === 'sample') return 'Sample';
+  return 'Custom';
+}
+
+function mealTag(source: MealSource) {
+  if (source === 'scan') return 'Plate scan';
+  if (source === 'ai') return 'Vision AI';
+  if (source === 'sample') return 'Sample';
+  return 'Logged';
+}
+
+function shrinkImage(dataUrl: string) {
+  return new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 420;
+      const ratio = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * ratio));
+      canvas.height = Math.max(1, Math.round(img.height * ratio));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) { resolve(''); return; }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => resolve('');
+    img.src = dataUrl;
+  });
+}
 
 export default function Home() {
-  const [meals, setMeals] = useState<Meal[]>(demoMeals);
-  const [activeTab, setActiveTab] = useState<'overview' | 'history'>('overview');
+  const [tab, setTab] = useState<'overview' | 'library' | 'diary'>('overview');
+  const [meals, setMeals] = useState<Meal[]>([]);
+  const [ready, setReady] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState('');
   const [analysis, setAnalysis] = useState<FoodItem[] | null>(null);
   const [mealName, setMealName] = useState('Your meal');
+  const [engine, setEngine] = useState('');
+  const [unmatched, setUnmatched] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [phase, setPhase] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<FoodItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [diaryQuery, setDiaryQuery] = useState('');
+  const [goal, setGoal] = useState(2000);
+  const [goalDraft, setGoalDraft] = useState('2000');
   const [showManual, setShowManual] = useState(false);
   const [manualName, setManualName] = useState('');
   const [manualCalories, setManualCalories] = useState('');
-  const [goal, setGoal] = useState(2000);
-  const [search, setSearch] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [vision, setVision] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const previewRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem('nutriscan-meals');
-      if (saved) setMeals(JSON.parse(saved));
-    } catch {}
+      if (saved) {
+        const parsed = JSON.parse(saved) as Meal[];
+        if (Array.isArray(parsed)) setMeals(parsed.filter((meal) => meal && Array.isArray(meal.items)));
+      }
+      const storedGoal = Number(localStorage.getItem('nutriscan-goal'));
+      if (storedGoal >= 800) {
+        setGoal(storedGoal);
+        setGoalDraft(String(storedGoal));
+      }
+    } catch { /* keep the empty diary if storage is unreadable */ }
+    setReady(true);
+    fetch('/api/analyze').then((res) => res.json()).then((data) => setVision(Boolean(data.vision))).catch(() => {});
   }, []);
-  useEffect(() => { try { localStorage.setItem('nutriscan-meals', JSON.stringify(meals)); } catch {} }, [meals]);
-  useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 2800); return () => clearTimeout(t); }, [notice]);
-  useEffect(() => () => { if (preview.startsWith('blob:')) URL.revokeObjectURL(preview); }, [preview]);
 
-  const todayMeals = meals.filter(m => new Date(m.createdAt).toDateString() === new Date().toDateString());
-  const todayItems = todayMeals.flatMap(m => m.items);
-  const totals = { calories: sum(todayItems, 'calories'), protein: sum(todayItems, 'protein'), carbs: sum(todayItems, 'carbs'), fat: sum(todayItems, 'fat'), fiber: sum(todayItems, 'fiber') };
-  const filteredMeals = useMemo(() => meals.filter(m => m.name.toLowerCase().includes(search.toLowerCase())), [meals, search]);
+  useEffect(() => {
+    if (!ready) return;
+    try { localStorage.setItem('nutriscan-meals', JSON.stringify(meals)); } catch { /* storage full */ }
+  }, [meals, ready]);
 
-  function onFile(f?: File) {
-    if (!f) return;
-    if (!f.type.startsWith('image/')) { setError('Please choose an image file.'); return; }
-    if (f.size > 8 * 1024 * 1024) { setError('Please choose an image smaller than 8 MB.'); return; }
-    setError(''); setFile(f); setAnalysis(null);
+  useEffect(() => {
+    if (!ready) return;
+    try { localStorage.setItem('nutriscan-goal', String(goal)); } catch { /* storage full */ }
+  }, [goal, ready]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 3200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const todayMeals = meals.filter((meal) => new Date(meal.createdAt).toDateString() === new Date().toDateString());
+  const todayItems = todayMeals.flatMap((meal) => meal.items);
+  const totals = {
+    calories: sum(todayItems, 'calories'),
+    protein: sum(todayItems, 'protein'),
+    carbs: sum(todayItems, 'carbs'),
+    fat: sum(todayItems, 'fat'),
+    fiber: sum(todayItems, 'fiber'),
+  };
+  const week = useMemo(() => Array.from({ length: 7 }, (_, index) => {
+    const day = new Date();
+    day.setHours(12, 0, 0, 0);
+    day.setDate(day.getDate() - (6 - index));
+    const calories = meals
+      .filter((meal) => new Date(meal.createdAt).toDateString() === day.toDateString())
+      .reduce((total, meal) => total + sum(meal.items, 'calories'), 0);
+    return { label: day.toLocaleDateString('en-IN', { weekday: 'narrow' }), calories, today: index === 6 };
+  }), [meals]);
+  const filteredMeals = meals.filter((meal) => meal.name.toLowerCase().includes(diaryQuery.toLowerCase()));
+  const pct = Math.min(100, goal ? (totals.calories / goal) * 100 : 0);
+  const over = totals.calories > goal;
+  const peak = Math.max(goal, ...week.map((day) => day.calories), 1);
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
+  function onFile(next?: File) {
+    if (!next) return;
+    if (!next.type.startsWith('image/')) { setError('Please choose an image file.'); return; }
+    if (next.size > 8 * 1024 * 1024) { setError('Please choose an image smaller than 8 MB.'); return; }
+    setError('');
+    setFile(next);
+    setAnalysis(null);
     const reader = new FileReader();
-    reader.onload = () => { setPreview(String(reader.result || '')); };
-    reader.readAsDataURL(f);
+    reader.onload = () => setPreview(String(reader.result || ''));
+    reader.readAsDataURL(next);
   }
-  async function analyze() {
-    if (!preview) { setError('Upload a food photo first.'); return; }
-    setLoading(true); setError('');
+
+  async function runSearch(term = query) {
+    const clean = term.trim();
+    if (clean.length < 2) return;
+    setQuery(clean);
+    setTab('library');
+    setSearching(true);
+    setError('');
     try {
-      const res = await fetch('/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image: preview }) });
+      const res = await fetch(`/api/nutrition?q=${encodeURIComponent(clean)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Search failed.');
+      setHits(data.items || []);
+      if (!data.items?.length) setError(data.notice || 'No foods matched.');
+      else if (data.notice) setNotice(data.notice);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Search failed.');
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function analyze() {
+    const img = previewRef.current;
+    if (!preview || !img) { setError('Add a food photo first.'); return; }
+    setLoading(true);
+    setError('');
+    setUnmatched([]);
+    try {
+      if (!img.complete || !img.naturalWidth) {
+        await new Promise<void>((resolve, reject) => {
+          img.onload = () => resolve();
+          img.onerror = () => reject(new Error('Could not read that photo.'));
+        });
+      }
+      let guesses: Array<{ name: string; query: string; confidence: number }> = [];
+      if (!vision) {
+        setPhase('Loading the open-source vision model');
+        const model = await loadModel();
+        setPhase('Reading the plate on this device');
+        const predictions = await model.classify(img, 8);
+        guesses = predictions.flatMap((prediction) => {
+          const query = foodQuery(prediction.className);
+          if (!query) return [];
+          return [{ name: prediction.className.split(',')[0], query, confidence: prediction.probability }];
+        }).slice(0, 4);
+        if (!guesses.length) {
+          const seen = predictions[0]?.className?.split(',')[0];
+          throw new Error(seen ? `This looks like “${seen}”, not a clear food. Search the dish name instead.` : 'No food stood out. Search the dish name instead.');
+        }
+        setPhase('Matching USDA nutrition');
+      } else {
+        setPhase('Naming the plate, then checking USDA');
+      }
+      const res = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(vision ? { image: preview, guesses } : { guesses }),
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Analysis failed.');
-      if (!data.items?.length) throw new Error('No food items were identified. Try a clearer photo.');
-      setAnalysis(data.items); setMealName(data.mealName || 'Your meal');
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not analyze image.'); }
-    finally { setLoading(false); }
+      setAnalysis(data.items);
+      setMealName(data.mealName || 'Your meal');
+      setEngine(data.engine || 'mobilenet+usda');
+      setUnmatched(data.unmatched || []);
+      setNotice(data.engine === 'openai+usda' ? 'Named with vision. Calories checked against USDA.' : 'Read on this device. Calories come from USDA.');
+      setTab('overview');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not read that photo.');
+    } finally {
+      setLoading(false);
+      setPhase('');
+    }
   }
-  function useDemo() {
-    setAnalysis(starter.map((x, i) => ({ ...x, id: `sample-${Date.now()}-${i}` })));
-    setMealName('South Indian lunch'); setError(''); setNotice('Sample analysis loaded. Values are illustrative.');
+
+  function addFood(item: FoodItem) {
+    setAnalysis((current) => [...(current || []), { ...item, id: `${item.id}-${Date.now()}` }]);
+    setMealName((current) => current === 'Your meal' ? item.name : current);
+    if (!engine) setEngine('library');
+    setTab('overview');
+    setNotice(`${item.name} added. Change the grams if the portion looks different.`);
   }
-  function saveMeal() {
-    if (!analysis?.length) return;
-    const meal: Meal = { id: `meal-${Date.now()}`, name: mealName, createdAt: new Date().toISOString(), image: preview || undefined, items: analysis, source: file ? 'ai' : 'sample' };
-    setMeals(old => [meal, ...old]); setAnalysis(null); setPreview(''); setFile(null); setNotice('Meal saved to your food diary.');
+
+  function updateItem(id: string, field: 'name' | 'portion', value: string) {
+    setAnalysis((current) => current?.map((item) => item.id === id ? { ...item, [field]: value } : item) || null);
   }
-  function updateItem(id: string, field: keyof FoodItem, value: string) {
-    setAnalysis(old => old?.map(item => item.id === id ? { ...item, [field]: field === 'name' || field === 'portion' ? value : Math.max(0, Number(value) || 0) } : item) || null);
+
+  function updateGrams(id: string, value: string) {
+    const grams = Math.max(0, Number(value) || 0);
+    setAnalysis((current) => current?.map((item) => {
+      if (item.id !== id) return item;
+      if (!item.per100) return { ...item, grams };
+      return { ...item, grams, ...scale(item.per100, grams) };
+    }) || null);
   }
+
+  function updateCalories(id: string, value: string) {
+    setAnalysis((current) => current?.map((item) => item.id === id ? { ...item, calories: Math.max(0, Number(value) || 0), per100: undefined } : item) || null);
+  }
+
   function addManual() {
     if (!manualName.trim() || !manualCalories) return;
-    const item: FoodItem = { id: `manual-${Date.now()}`, name: manualName.trim(), portion: '1 serving', grams: 100, calories: Number(manualCalories), protein: 0, carbs: 0, fat: 0, fiber: 0 };
-    setAnalysis(old => [...(old || []), item]); setMealName('Custom meal'); setShowManual(false); setManualName(''); setManualCalories(''); setNotice('Food item added. You can edit its macros.');
+    addFood({
+      id: `manual-${Date.now()}`,
+      name: manualName.trim(),
+      portion: '1 serving',
+      grams: 100,
+      calories: Number(manualCalories),
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+      fiber: 0,
+      dataSource: 'manual',
+    });
+    setShowManual(false);
+    setManualName('');
+    setManualCalories('');
   }
-  function deleteMeal(id: string) { setMeals(old => old.filter(m => m.id !== id)); setNotice('Meal removed from history.'); }
 
-  return <main className="app-shell">
+  function loadSample() {
+    setAnalysis(sampleMealItems().map((item) => ({ ...item, id: `${item.id}-${Date.now()}` })));
+    setMealName('Rice, dal and curd');
+    setEngine('sample');
+    setUnmatched([]);
+    setError('');
+    setTab('overview');
+    setNotice('Sample plate loaded from USDA reference values.');
+  }
+
+  async function saveMeal() {
+    if (!analysis?.length) return;
+    if (sum(analysis, 'calories') <= 0) { setError('Add calories before saving this meal.'); return; }
+    const image = preview ? await shrinkImage(preview) : '';
+    const source: MealSource = engine === 'sample' ? 'sample' : engine === 'openai+usda' ? 'ai' : engine === 'mobilenet+usda' ? 'scan' : 'manual';
+    const meal: Meal = {
+      id: `meal-${Date.now()}`,
+      name: mealName.trim() || 'Meal',
+      createdAt: new Date().toISOString(),
+      image: image || undefined,
+      items: analysis,
+      source,
+    };
+    setMeals((current) => [meal, ...current]);
+    setAnalysis(null);
+    setPreview('');
+    setFile(null);
+    setEngine('');
+    setUnmatched([]);
+    setNotice('Meal saved on this device.');
+  }
+
+  const macroCards = [
+    { label: 'Protein', value: totals.protein.toFixed(1), unit: 'g', foot: 'of 60 g', progress: Math.min(100, totals.protein / 60 * 100), icon: <Zap size={15} />, tone: 'violet' },
+    { label: 'Carbs', value: totals.carbs.toFixed(1), unit: 'g', foot: 'of 250 g', progress: Math.min(100, totals.carbs / 250 * 100), icon: <Wheat size={15} />, tone: 'sky' },
+    { label: 'Fat', value: totals.fat.toFixed(1), unit: 'g', foot: 'of 70 g', progress: Math.min(100, totals.fat / 70 * 100), icon: <Droplets size={15} />, tone: 'amber' },
+    { label: 'Fiber', value: totals.fiber.toFixed(1), unit: 'g', foot: 'of 28 g', progress: Math.min(100, totals.fiber / 28 * 100), icon: <Leaf size={15} />, tone: 'lime' },
+  ];
+
+  return <main className="shell">
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><Leaf size={21}/></div><span>nutriscan<span className="brand-ai">.ai</span></span></div>
-      <div className="workspace-label">WORKSPACE</div>
-      <nav className="side-nav">
-        <button className={activeTab === 'overview' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveTab('overview')}><BarChart3 size={18}/> Overview</button>
-        <button className={activeTab === 'history' ? 'nav-item active' : 'nav-item'} onClick={() => setActiveTab('history')}><History size={18}/> Food diary</button>
+      <div className="brand"><div className="brand-mark"><Leaf size={20} /></div><div className="brand-name">nutriscan<span>.ai</span></div></div>
+      <nav className="nav">
+        <button className={tab === 'overview' ? 'nav-btn active' : 'nav-btn'} onClick={() => setTab('overview')}><BarChart3 size={18} /> Overview</button>
+        <button className={tab === 'library' ? 'nav-btn active' : 'nav-btn'} onClick={() => setTab('library')}><Library size={18} /> Food library</button>
+        <button className={tab === 'diary' ? 'nav-btn active' : 'nav-btn'} onClick={() => setTab('diary')}><History size={18} /> Diary</button>
       </nav>
-      <div className="sidebar-card"><div className="sidebar-card-icon"><Sparkles size={17}/></div><b>Small steps, big impact.</b><p>Build a healthier relationship with the food you eat.</p><div className="mini-progress"><span/></div><small>Your wellness journey starts here</small></div>
-      <div className="sidebar-bottom"><div className="avatar">P</div><div className="user-info"><b>Personal workspace</b><span>Free plan · Local demo</span></div><Settings2 size={17} className="muted-icon"/></div>
+      <div className="side-note">
+        <div className="live-row"><span className="dot" /> Free sources live</div>
+        <b>Real nutrition, not a guess.</b>
+        <p>USDA FoodData Central, Open Food Facts, and MobileNet running in your browser.</p>
+      </div>
+      <div className="side-foot"><div className="avatar">P</div><div className="who"><b>Personal plate</b><span>Saved on this device</span></div></div>
     </aside>
 
-    <section className="main-area">
-      <header className="topbar"><div className="breadcrumb">Workspace <span>/</span> {activeTab === 'overview' ? 'Overview' : 'Food diary'}</div><div className="top-actions"><span className="today-pill"><span className="live-dot"/> Today, {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span><button className="icon-btn" aria-label="Notifications" onClick={() => setNotice('You are all caught up!')}><Bell size={18}/></button><div className="avatar small">P</div></div></header>
+    <section className="main">
+      <header className="topbar">
+        <div className="crumb">NutriScan <span>/</span> {tab === 'overview' ? 'Overview' : tab === 'library' ? 'Food library' : 'Diary'}</div>
+        <div className="top-meta">
+          <span className="pill"><span className="dot" /> {todayMeals.length} meal{todayMeals.length === 1 ? '' : 's'} today</span>
+          <button className="icon-btn" aria-label="Notifications" onClick={() => setNotice('You are all caught up.')}><Bell size={18} /></button>
+        </div>
+      </header>
+
       <div className="content">
-        {activeTab === 'overview' ? <>
-          <div className="page-heading"><div><div className="eyebrow"><span/> YOUR DAILY WELLNESS</div><h1>Good food. <span>Good mood.</span></h1><p className="subtitle">A little more insight into what’s on your plate.</p></div><button className="date-button"><Clock3 size={15}/> Today <ChevronDown size={15}/></button></div>
-          <section className="hero-card"><div className="hero-copy"><div className="hero-kicker"><Sparkles size={14}/> YOUR AI NUTRITION COMPANION</div><h2>Every meal tells<br/>a <em>healthier story.</em></h2><p>Snap a photo of your food and let AI uncover the nutrition behind every bite.</p><button className="hero-button" onClick={() => inputRef.current?.click()}><Camera size={17}/> Scan your meal <span>→</span></button><div className="hero-foot"><ShieldCheck size={14}/> Estimates are informational, not medical advice</div></div><div className="hero-art"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="food-plate"><div className="plate-food rice-food"/><div className="plate-food greens-food"/><div className="plate-food tomato-food"/><div className="plate-food dal-food"/><div className="plate-food roti-food"/></div><div className="floating-tag tag-protein"><span className="tag-dot green-dot"/><b>Protein</b><strong>22g</strong></div><div className="floating-tag tag-calories"><Flame size={14}/><b>Energy</b><strong>548 kcal</strong></div><div className="sparkle s-one">✳</div><div className="sparkle s-two">✦</div></div></section>
-
-          <section className="stats-grid"><Stat icon={<Flame size={18}/>} label="Calories consumed" value={fmt(totals.calories)} unit="kcal" color="orange" foot={`${Math.max(0, goal - totals.calories).toLocaleString('en-IN')} kcal left of ${goal.toLocaleString('en-IN')}`} progress={Math.min(100, totals.calories / goal * 100)}/><Stat icon={<Zap size={18}/>} label="Protein" value={totals.protein.toFixed(1)} unit="g" color="purple" foot="Daily intake" progress={Math.min(100, totals.protein / 60 * 100)}/><Stat icon={<WandSparkles size={18}/>} label="Carbohydrates" value={totals.carbs.toFixed(1)} unit="g" color="blue" foot="Daily intake" progress={Math.min(100, totals.carbs / 250 * 100)}/><Stat icon={<HeartPulse size={18}/>} label="Healthy fats" value={totals.fat.toFixed(1)} unit="g" color="green" foot="Daily intake" progress={Math.min(100, totals.fat / 70 * 100)}/></section>
-
-          <div className="dashboard-grid"><section className="panel scan-panel"><div className="panel-heading"><div><h3>Scan your food</h3><p>Upload a meal photo to get started</p></div><span className="ai-badge"><Sparkles size={12}/> AI POWERED</span></div>
-            <input ref={inputRef} type="file" accept="image/*" hidden onChange={e => onFile(e.target.files?.[0])}/>
-            {!preview ? <div className="upload-zone" onClick={() => inputRef.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => {e.preventDefault(); onFile(e.dataTransfer.files?.[0]);}}><div className="upload-icon"><ImagePlus size={23}/></div><b>Drop your meal photo here</b><span>or click to browse from your device</span><small>JPG, PNG or WEBP · Max 8 MB</small></div> : <div className="preview-wrap"><img src={preview} alt="Selected meal"/><div className="preview-overlay"><span><Check size={14}/> Photo ready</span><button onClick={() => {setPreview('');setFile(null);setAnalysis(null);}} aria-label="Remove image"><X size={16}/></button></div></div>}
-            {error && <div className="error-text">{error}</div>}
-            <div className="scan-actions"><button className="primary-button" disabled={!preview || loading} onClick={analyze}>{loading ? <><LoaderCircle className="spin" size={17}/> Analyzing...</> : <><ScanLine size={17}/> Analyze with AI</>}</button><button className="text-button" onClick={useDemo}>Try sample meal</button></div>
-            <div className="privacy-note"><ShieldCheck size={14}/> Your photo is sent securely for analysis and isn't saved to a public gallery.</div>
+        {tab === 'overview' && <>
+          <section className="hero-grid">
+            <div className="hero-copy">
+              <div className="kicker"><span className="dot" /> {hello.toUpperCase()}</div>
+              <h1 className="display">See the plate.<br /><em>In numbers.</em></h1>
+              <p className="lede">Snap a meal or search a food. The photo stays on this device unless a vision key is configured. Calories come from public food databases.</p>
+              <div className="macros">
+                {macroCards.map((card) => <article key={card.label} className="macro">
+                  <div className="macro-top"><span>{card.label}</span><span className={`macro-icon ${card.tone}`}>{card.icon}</span></div>
+                  <div className="macro-val">{card.value}<small>{card.unit}</small></div>
+                  <div className="macro-foot">{card.foot}</div>
+                  <div className="macro-track"><i style={{ width: `${card.progress}%` }} /></div>
+                </article>)}
+              </div>
+            </div>
+            <div className="ring-card">
+              <div className={over ? 'ring hot' : 'ring'} style={{ '--p': `${pct}%` } as CSSProperties}>
+                <div className="ring-core">
+                  <Flame size={18} color="#d6ff4a" />
+                  <strong>{Math.round(goal ? totals.calories / goal * 100 : 0)}<small>%</small></strong>
+                  <span>percent of goal</span>
+                </div>
+              </div>
+              <label className="goal-row">Goal
+                <input aria-label="Daily calorie goal" type="number" min={800} max={8000} value={goalDraft} onChange={(event) => setGoalDraft(event.target.value)} onBlur={() => {
+                  const next = Math.round(Number(goalDraft));
+                  if (next >= 800 && next <= 8000) setGoal(next);
+                  else setGoalDraft(String(goal));
+                }} />
+                kcal
+              </label>
+              <p className="left-line">{over ? `${fmt(totals.calories - goal)} kcal over goal` : `${fmt(goal - totals.calories)} kcal still open`}</p>
+            </div>
           </section>
-          <section className="panel goal-panel"><div className="panel-heading"><div><h3>Daily nutrition goal</h3><p>Make progress at your own pace</p></div><button className="more-btn" onClick={() => {const n = window.prompt('Set your daily calorie goal', String(goal)); if (n && Number(n) > 0) setGoal(Number(n));}}>•••</button></div><div className="goal-ring-wrap"><div className="goal-ring" style={{'--progress': `${Math.min(100, totals.calories / goal * 100)}%`} as React.CSSProperties}><div><Flame size={19}/><strong>{Math.round(totals.calories / goal * 100)}<small>%</small></strong><span>completed</span></div></div></div><div className="goal-legend"><div><span className="legend-dot consumed"/> <span>Consumed</span><b>{fmt(totals.calories)} kcal</b></div><div><span className="legend-dot remaining"/> <span>Remaining</span><b>{fmt(Math.max(0, goal - totals.calories))} kcal</b></div></div><div className="goal-tip"><Leaf size={16}/><span>Consistency matters more than perfection. Keep listening to your body.</span></div></section></div>
 
-          {analysis && <section className="panel results-panel"><div className="panel-heading"><div><div className="eyebrow"><span/> ANALYSIS RESULTS</div><h3 className="result-title">{mealName}</h3><p>Review the detected foods and adjust portions before saving.</p></div><button className="close-results" onClick={() => setAnalysis(null)}><X size={17}/></button></div><div className="nutrition-total"><div><span>Estimated energy</span><strong>{fmt(sum(analysis, 'calories'))} <small>kcal</small></strong></div><div className="macro-chips"><span className="protein-chip">P {sum(analysis,'protein').toFixed(1)}g</span><span className="carb-chip">C {sum(analysis,'carbs').toFixed(1)}g</span><span className="fat-chip">F {sum(analysis,'fat').toFixed(1)}g</span></div></div><div className="food-table-wrap"><table className="food-table"><thead><tr><th>FOOD ITEM</th><th>PORTION</th><th>CALORIES</th><th>PROTEIN</th><th>CARBS</th><th>FAT</th></tr></thead><tbody>{analysis.map(item => <tr key={item.id}><td><input className="table-input name-input" value={item.name} onChange={e => updateItem(item.id,'name',e.target.value)}/></td><td><input className="table-input" value={item.portion} onChange={e => updateItem(item.id,'portion',e.target.value)}/></td><td><input className="table-input numeric" type="number" value={item.calories} onChange={e => updateItem(item.id,'calories',e.target.value)}/></td><td>{item.protein.toFixed(1)}g</td><td>{item.carbs.toFixed(1)}g</td><td>{item.fat.toFixed(1)}g</td></tr>)}</tbody></table></div><div className="result-actions"><button className="secondary-button" onClick={() => setShowManual(!showManual)}><Plus size={16}/> Add food item</button><button className="primary-button" onClick={saveMeal}><Check size={16}/> Save to food diary</button></div>{showManual && <div className="manual-form"><input placeholder="Food name" value={manualName} onChange={e=>setManualName(e.target.value)}/><input placeholder="Calories" type="number" value={manualCalories} onChange={e=>setManualCalories(e.target.value)}/><button className="primary-button" onClick={addManual}>Add</button></div>}<p className="disclaimer">Nutrition values are estimates. Image-based portion and ingredient recognition can be inaccurate; verify items and serving sizes. Not intended for diagnosis or medical treatment.</p></section>}
+          <section className="split">
+            <div className="panel">
+              <div className="panel-head">
+                <div><h2>Scan the plate</h2><p>{vision ? 'Vision naming plus USDA calories' : 'MobileNet on this device, then USDA calories'}</p></div>
+                <span className="badge">{vision ? 'VISION + USDA' : 'ON DEVICE'}</span>
+              </div>
+              <input ref={fileRef} hidden type="file" accept="image/*" onChange={(event) => { onFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+              <input ref={cameraRef} hidden type="file" accept="image/*" capture="environment" onChange={(event) => { onFile(event.target.files?.[0]); event.currentTarget.value = ''; }} />
+              <div
+                className={`stage${preview ? ' over' : ''}${dragOver ? ' over' : ''}${loading ? ' hot' : ''}`}
+                onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(event) => { event.preventDefault(); setDragOver(false); onFile(event.dataTransfer.files?.[0]); }}
+              >
+                {preview ? <img ref={previewRef} className="preview-img" src={preview} alt="Meal to scan" /> : <div className="upload-copy">
+                  <div className="plate" aria-hidden="true"><i /><i /><i /><i /></div>
+                  <b>Drop a meal photo</b>
+                  <span>JPG, PNG or WEBP · up to 8 MB</span>
+                </div>}
+                {loading && <div className="scanline" />}
+                {phase && <span className="stage-status pill">{phase}</span>}
+                {preview && <div className="veil"><span><Check size={14} /> Photo ready</span><button className="icon-btn" aria-label="Remove photo" onClick={() => { setPreview(''); setFile(null); setAnalysis(null); }}><X size={16} /></button></div>}
+              </div>
+              {error && tab === 'overview' && <div className="warn">{error}</div>}
+              <div className="row-actions">
+                <button className="btn primary" disabled={!preview || loading} onClick={analyze}>{loading ? <><LoaderCircle className="spin" size={16} /> Reading</> : <><ScanLine size={16} /> Read plate</>}</button>
+                <button className="btn ghost" onClick={() => fileRef.current?.click()}><ImagePlus size={16} /> Upload</button>
+                <button className="btn ghost" onClick={() => cameraRef.current?.click()}><Camera size={16} /> Camera</button>
+                <button className="btn ghost" onClick={loadSample}>Sample plate</button>
+              </div>
+              <form className="search-inline" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
+                <Search size={16} />
+                <input value={query} placeholder="Or name it — dal, roti, mango, egg" onChange={(event) => setQuery(event.target.value)} />
+                <button className="btn primary" type="submit" disabled={searching}>{searching ? 'Searching' : 'Search'}</button>
+              </form>
+              <p className="quiet"><ShieldCheck size={14} /> {file ? 'This photo is not uploaded for the on-device scan.' : 'Estimates are informational, not medical advice.'}</p>
+            </div>
 
-          <section className="panel recent-panel"><div className="panel-heading"><div><h3>Recent meals</h3><p>Your latest food diary entries</p></div><button className="view-all" onClick={() => setActiveTab('history')}>View all <span>→</span></button></div>{todayMeals.length ? <div className="recent-list">{todayMeals.slice(0,3).map(meal => <MealRow key={meal.id} meal={meal} onDelete={deleteMeal}/>)}</div> : <div className="empty-state"><Utensils size={22}/><span>No meals logged yet. Scan your first meal above.</span></div>}</section>
-        </> : <>
-          <div className="page-heading"><div><div className="eyebrow"><span/> YOUR FOOD JOURNAL</div><h1>Food <span>diary.</span></h1><p className="subtitle">A little history of the choices you make every day.</p></div><button className="primary-button" onClick={() => {setActiveTab('overview');inputRef.current?.click();}}><Plus size={16}/> Add meal</button></div>
-          <section className="panel history-panel"><div className="panel-heading"><div><h3>All meals</h3><p>{meals.length} entries saved on this device</p></div><div className="search-box"><Search size={16}/><input placeholder="Search meals..." value={search} onChange={e=>setSearch(e.target.value)}/></div></div>{filteredMeals.length ? <div className="recent-list">{filteredMeals.map(meal => <MealRow key={meal.id} meal={meal} onDelete={deleteMeal}/>)}</div> : <div className="empty-state"><History size={22}/><span>No meals found.</span></div>}</section>
+            <div className="panel">
+              <div className="panel-head"><div><h2>This week</h2><p>Calories logged on this device</p></div></div>
+              <div className="week-meta"><span>{fmt(week.reduce((total, day) => total + day.calories, 0))} kcal</span><span>goal {fmt(goal)}</span></div>
+              <div className="bars">
+                {week.map((day) => <div key={day.label + day.calories} className={day.today ? 'col today' : 'col'}>
+                  <span>{day.calories ? fmt(day.calories) : ''}</span>
+                  <div className="track"><i style={{ height: `${Math.max(8, (day.calories / peak) * 100)}%` }} /></div>
+                  <b>{day.label}</b>
+                </div>)}
+              </div>
+            </div>
+          </section>
+
+          {analysis && <section className="panel results">
+            <div className="panel-head">
+              <div>
+                <div className="kicker">PLATE</div>
+                <input className="meal-title" aria-label="Meal name" value={mealName} onChange={(event) => setMealName(event.target.value)} />
+              </div>
+              <button className="icon-btn" aria-label="Close results" onClick={() => setAnalysis(null)}><X size={16} /></button>
+            </div>
+            <div className="totals">
+              <div><span className="macro-foot">Estimated energy</span><strong>{fmt(sum(analysis, 'calories'))}<small> kcal</small></strong></div>
+              <div className="chips">
+                <span className="chip p">P {sum(analysis, 'protein').toFixed(1)} g</span>
+                <span className="chip c">C {sum(analysis, 'carbs').toFixed(1)} g</span>
+                <span className="chip f">F {sum(analysis, 'fat').toFixed(1)} g</span>
+                <span className="chip fi">Fiber {sum(analysis, 'fiber').toFixed(1)} g</span>
+              </div>
+            </div>
+            <div className="foods">
+              {analysis.map((item) => <article key={item.id} className="food">
+                <div className="food-main">
+                  <input aria-label="Food name" value={item.name} onChange={(event) => updateItem(item.id, 'name', event.target.value)} />
+                  <input className="portion" aria-label="Portion" value={item.portion} onChange={(event) => updateItem(item.id, 'portion', event.target.value)} />
+                  <div className="chips">
+                    <span className="src-pill">{sourceText(item.dataSource)}</span>
+                    {item.confidence ? <span className="src-pill">{Math.round(item.confidence * 100)}% match</span> : null}
+                  </div>
+                </div>
+                <label className="grams">Grams
+                  <input aria-label={`Grams of ${item.name}`} type="number" min={0} value={item.grams} onChange={(event) => updateGrams(item.id, event.target.value)} />
+                </label>
+                <label className="food-kcal">Calories
+                  <input aria-label={`Calories of ${item.name}`} type="number" min={0} value={item.calories} onChange={(event) => updateCalories(item.id, event.target.value)} />
+                </label>
+                <div className="mini-macros"><span>P {item.protein.toFixed(1)}</span><span>C {item.carbs.toFixed(1)}</span><span>F {item.fat.toFixed(1)}</span></div>
+                <button className="icon-x" aria-label={`Remove ${item.name}`} onClick={() => setAnalysis((current) => {
+                  const next = current?.filter((row) => row.id !== item.id) || [];
+                  return next.length ? next : null;
+                })}><X size={16} /></button>
+              </article>)}
+            </div>
+            {!!unmatched.length && <p className="warn">Also seen, without a nutrition match: {unmatched.join(', ')}.</p>}
+            <div className="result-actions">
+              <button className="btn ghost" onClick={() => setShowManual((open) => !open)}><Plus size={16} /> Custom calories</button>
+              <button className="btn primary" onClick={saveMeal}><Check size={16} /> Save meal</button>
+            </div>
+            {showManual && <div className="manual-row">
+              <input placeholder="Food name" value={manualName} onChange={(event) => setManualName(event.target.value)} />
+              <input placeholder="Calories" type="number" value={manualCalories} onChange={(event) => setManualCalories(event.target.value)} />
+              <button className="btn primary" onClick={addManual}>Add</button>
+            </div>}
+            <p className="hint">Change grams and the calories rescale from the per-100 g record. These figures are estimates, not a lab test or medical advice.</p>
+          </section>}
+
+          <section className="panel">
+            <div className="panel-head"><div><h2>Today</h2><p>Meals saved since midnight</p></div></div>
+            {todayMeals.length ? <div>{todayMeals.slice(0, 4).map((meal) => <MealRow key={meal.id} meal={meal} onDelete={(id) => { setMeals((current) => current.filter((row) => row.id !== id)); setNotice('Meal removed.'); }} />)}</div> : <div className="empty"><Utensils size={18} /> Nothing logged yet. Scan a plate or search the library.</div>}
+          </section>
         </>}
-        <footer className="footer"><span>© 2026 NutriScan AI</span><span><ShieldCheck size={13}/> Your nutrition, your journey.</span><button onClick={() => setNotice('NutriScan provides general nutrition estimates, not medical advice.') }><CircleHelp size={14}/> Help & safety</button></footer>
+
+        {tab === 'library' && <section className="discover">
+          <div className="search-hero">
+            <div className="kicker">USDA + OPEN FOOD FACTS</div>
+            <h1>Find the food.<br />Get the calories.</h1>
+            <p className="lede">Common foods answer instantly from published USDA values. Anything else is looked up live.</p>
+          </div>
+          <form className="search-bar" onSubmit={(event) => { event.preventDefault(); void runSearch(); }}>
+            <Search size={18} />
+            <input value={query} placeholder="Search rice, dal, paneer, banana…" onChange={(event) => setQuery(event.target.value)} />
+            <button className="btn primary" type="submit" disabled={searching}>{searching ? <LoaderCircle className="spin" size={16} /> : 'Search'}</button>
+          </form>
+          <div className="pills">{POPULAR.map((name) => <button key={name} className="pill-btn" onClick={() => void runSearch(name)}>{name}</button>)}</div>
+          {error && <div className="warn">{error}</div>}
+          {!!hits.length && <div className="hit-grid">{hits.map((hit) => <article key={hit.id} className="hit">
+            <div className="hit-kicker">{sourceText(hit.dataSource)}</div>
+            <h3>{hit.name}</h3>
+            <div className="hit-kcal">{fmt(hit.calories)}<small>kcal</small></div>
+            <p>{hit.portion} · {hit.grams} g · P {hit.protein.toFixed(1)} · C {hit.carbs.toFixed(1)} · F {hit.fat.toFixed(1)}</p>
+            <button className="btn primary" onClick={() => addFood(hit)}>Add to plate</button>
+          </article>)}</div>}
+          {!hits.length && !error && <div className="panel empty"><Library size={18} /> Search a food to see calories, protein, carbs and fat.</div>}
+        </section>}
+
+        {tab === 'diary' && <section className="panel">
+          <div className="panel-head">
+            <div><h2>Food diary</h2><p>{meals.length} meal{meals.length === 1 ? '' : 's'} on this device</p></div>
+            <form className="search-inline" onSubmit={(event) => event.preventDefault()}>
+              <Search size={16} />
+              <input value={diaryQuery} placeholder="Search meals" onChange={(event) => setDiaryQuery(event.target.value)} />
+            </form>
+          </div>
+          {filteredMeals.length ? filteredMeals.map((meal) => <MealRow key={meal.id} meal={meal} onDelete={(id) => { setMeals((current) => current.filter((row) => row.id !== id)); setNotice('Meal removed.'); }} />) : <div className="empty"><History size={18} /> No meals found.</div>}
+        </section>}
+
+        <footer className="footer">
+          <span>© 2026 NutriScan AI</span>
+          <span>USDA FoodData Central · Open Food Facts · MobileNet</span>
+          <button onClick={() => setNotice('Nutrition figures are estimates for general information, not medical advice.')}><ShieldCheck size={14} /> Safety</button>
+        </footer>
       </div>
     </section>
-    {notice && <div className="toast"><Check size={16}/>{notice}</div>}
+    {notice && <div className="toast"><Check size={16} />{notice}</div>}
   </main>;
 }
 
-function Stat({icon,label,value,unit,color,foot,progress}:{icon:React.ReactNode;label:string;value:string;unit:string;color:string;foot:string;progress:number}) { return <div className="stat-card"><div className="stat-top"><span className={`stat-icon ${color}`}>{icon}</span><span className="stat-label">{label}</span><ArrowUpRight size={15} className="stat-arrow"/></div><div className="stat-value">{value}<small>{unit}</small></div><div className="stat-foot">{foot}</div><div className="stat-track"><span className={color} style={{width:`${progress}%`}}/></div></div>; }
-function MealRow({meal,onDelete}:{meal:Meal;onDelete:(id:string)=>void}) { const calories=sum(meal.items,'calories'); return <div className="meal-row"><div className="meal-thumb">{meal.image ? <img src={meal.image} alt=""/> : <div className="meal-emoji">🥗</div>}</div><div className="meal-info"><b>{meal.name}</b><span>{new Date(meal.createdAt).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})} · {meal.items.length} food items</span></div><div className="meal-calories"><b>{fmt(calories)} kcal</b><span>estimated</span></div><span className={`source-tag ${meal.source}`}>{meal.source === 'ai' ? 'AI scan' : meal.source === 'sample' ? 'Sample' : 'Manual'}</span><button className="delete-btn" onClick={()=>onDelete(meal.id)} aria-label="Delete meal"><Trash2 size={16}/></button></div>; }
+function MealRow({ meal, onDelete }: { meal: Meal; onDelete: (id: string) => void }) {
+  return <div className="meal">
+    <div className="thumb">{meal.image ? <img src={meal.image} alt="" /> : '🥗'}</div>
+    <div className="meal-copy"><b>{meal.name}</b><span>{new Date(meal.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {meal.items.length} foods</span></div>
+    <div className="kcal-col"><b>{fmt(sum(meal.items, 'calories'))} kcal</b><span>estimated</span></div>
+    <span className={`tag ${meal.source}`}>{mealTag(meal.source)}</span>
+    <button className="icon-x" aria-label={`Delete ${meal.name}`} onClick={() => onDelete(meal.id)}><Trash2 size={16} /></button>
+  </div>;
+}
