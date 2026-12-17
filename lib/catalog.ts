@@ -45,6 +45,16 @@ export const REFERENCE: ReferenceFood[] = [
   { id: 'chickpeas', name: 'Chickpeas, cooked', aliases: ['chickpeas', 'chana', 'chole'], portion: '1 cup', grams: 164, per100: { calories: 164, protein: 8.9, carbs: 27.4, fat: 2.6, fiber: 7.6 } },
   { id: 'coffee', name: 'Coffee, black', aliases: ['coffee', 'black coffee', 'espresso'], portion: '1 cup', grams: 240, per100: { calories: 1, protein: 0.1, carbs: 0, fat: 0, fiber: 0 } },
   { id: 'icecream', name: 'Vanilla ice cream', aliases: ['ice cream', 'vanilla ice cream'], portion: '½ cup', grams: 66, per100: { calories: 207, protein: 3.5, carbs: 23.6, fat: 11, fiber: 0.7 } },
+  { id: 'grapes', name: 'Grapes, raw', aliases: ['grapes', 'grape'], portion: '1 cup', grams: 151, per100: { calories: 69, protein: 0.7, carbs: 18.1, fat: 0.2, fiber: 0.9 } },
+  { id: 'watermelon', name: 'Watermelon, raw', aliases: ['watermelon'], portion: '1 cup', grams: 152, per100: { calories: 30, protein: 0.6, carbs: 7.6, fat: 0.2, fiber: 0.4 } },
+  { id: 'sweetpotato', name: 'Sweet potato, baked', aliases: ['sweet potato'], portion: '1 medium', grams: 114, per100: { calories: 90, protein: 2, carbs: 20.7, fat: 0.2, fiber: 3.3 } },
+  { id: 'corn', name: 'Sweet corn, cooked', aliases: ['corn', 'sweet corn'], portion: '1 ear', grams: 90, per100: { calories: 96, protein: 3.4, carbs: 21, fat: 1.5, fiber: 2.4 } },
+  { id: 'cashews', name: 'Cashews', aliases: ['cashews', 'cashew', 'kaju'], portion: '1 oz', grams: 28, per100: { calories: 553, protein: 18.2, carbs: 30.2, fat: 43.8, fiber: 3.3 } },
+  { id: 'honey', name: 'Honey', aliases: ['honey'], portion: '1 tbsp', grams: 21, per100: { calories: 304, protein: 0.3, carbs: 82.4, fat: 0, fiber: 0.2 } },
+  { id: 'orangejuice', name: 'Orange juice', aliases: ['orange juice', 'juice'], portion: '1 cup', grams: 248, per100: { calories: 45, protein: 0.7, carbs: 10.4, fat: 0.2, fiber: 0.2 } },
+  { id: 'pineapple', name: 'Pineapple, raw', aliases: ['pineapple'], portion: '1 cup', grams: 165, per100: { calories: 50, protein: 0.5, carbs: 13.1, fat: 0.1, fiber: 1.4 } },
+  { id: 'peanuts', name: 'Peanuts, roasted', aliases: ['peanuts', 'groundnut'], portion: '1 oz', grams: 28, per100: { calories: 587, protein: 24.4, carbs: 21.5, fat: 49.7, fiber: 8.4 } },
+  { id: 'butter', name: 'Butter', aliases: ['butter'], portion: '1 tbsp', grams: 14, per100: { calories: 717, protein: 0.9, carbs: 0.1, fat: 81.1, fiber: 0 } },
 ];
 
 export function catalogScore(query: string, food: ReferenceFood) {
