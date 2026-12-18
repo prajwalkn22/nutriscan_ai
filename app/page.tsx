@@ -68,6 +68,7 @@ function shrinkImage(dataUrl: string) {
 }
 
 export default function Home() {
+  const [surface, setSurface] = useState<'story' | 'app'>('story');
   const [tab, setTab] = useState<'overview' | 'library' | 'diary'>('overview');
   const [meals, setMeals] = useState<Meal[]>([]);
   const [ready, setReady] = useState(false);
@@ -180,7 +181,7 @@ export default function Home() {
     const calories = meals
       .filter((meal) => new Date(meal.createdAt).toDateString() === day.toDateString())
       .reduce((total, meal) => total + sum(meal.items, 'calories'), 0);
-    return { label: day.toLocaleDateString('en-IN', { weekday: 'narrow' }), calories, today: index === 6 };
+    return { id: day.toDateString(), label: day.toLocaleDateString('en-IN', { weekday: 'narrow' }), calories, today: index === 6 };
   }), [meals]);
   const filteredMeals = meals.filter((meal) => meal.name.toLowerCase().includes(diaryQuery.toLowerCase()));
   const dayPlan = useMemo(() => (profile ? buildDayPlan(profile) : null), [profile]);
@@ -424,7 +425,14 @@ export default function Home() {
     { label: 'Fiber', value: totals.fiber.toFixed(1), unit: 'g', foot: 'of 28 g', progress: Math.min(100, totals.fiber / 28 * 100), icon: <Leaf size={15} />, tone: 'lime' },
   ];
 
-  return <main className="shell">
+  return <div className="app-root">
+    <header className="modebar">
+      <div className="mode-switch" role="tablist" aria-label="Submission">
+        <button type="button" role="tab" aria-selected={surface === 'story'} className={surface === 'story' ? 'on' : ''} onClick={() => setSurface('story')}>Explanation</button>
+        <button type="button" role="tab" aria-selected={surface === 'app'} className={surface === 'app' ? 'on' : ''} onClick={() => setSurface('app')}>Prototype</button>
+      </div>
+    </header>
+    {surface === 'story' ? <Story onOpen={() => setSurface('app')} /> : <main className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><Leaf size={20} /></div><div className="brand-name">nutriscan<span>.ai</span></div></div>
       <nav className="nav">
@@ -530,7 +538,7 @@ export default function Home() {
               <div className="panel-head"><div><h2>This week</h2><p>Calories logged on this device</p></div></div>
               <div className="week-meta"><span>{fmt(week.reduce((total, day) => total + day.calories, 0))} kcal</span><span>goal {fmt(goal)}</span></div>
               <div className="bars">
-                {week.map((day) => <div key={day.label + day.calories} className={day.today ? 'col today' : 'col'}>
+                {week.map((day) => <div key={day.id} className={day.today ? 'col today' : 'col'}>
                   <span>{day.calories ? fmt(day.calories) : ''}</span>
                   <div className="track"><i style={{ height: `${Math.max(8, (day.calories / peak) * 100)}%` }} /></div>
                   <b>{day.label}</b>
@@ -709,7 +717,92 @@ export default function Home() {
       </div>
     </div>}
     {notice && <div className="toast"><Check size={16} />{notice}</div>}
-  </main>;
+  </main>}
+  </div>;
+}
+
+function Story({ onOpen }: { onOpen: () => void }) {
+  return <section className="story">
+    <div className="story-hero">
+      <div className="kicker"><span className="dot" /> A small spell</div>
+      <h1 className="display">Show the plate.<br /><em>It tells the day.</em></h1>
+      <p className="lede">Before a finger types, the calories sit beside the photo, rice is already chosen, and lunch is already glowing.</p>
+      <button type="button" className="btn primary" onClick={onOpen}>Open the prototype</button>
+    </div>
+    <div className="board">
+      <article className="screen">
+        <div className="screen-top"><span className="dot" /> It speaks</div>
+        <div className="screen-body scene-body">
+          <PlateScene />
+          <div className="float-kcal"><strong>461</strong><span>kcal</span><p>Rice, dal, curd</p></div>
+        </div>
+        <p className="screen-line">The photo exhales a number.</p>
+      </article>
+      <article className="screen">
+        <div className="screen-top">It was waiting</div>
+        <div className="screen-body">
+          <div className="mini-chips"><span className="on">Rice</span><span>Dal</span><span>Roti</span><span>Egg</span></div>
+          <div className="mini-card"><b>Rice, white, cooked</b><strong>206<small>kcal</small></strong><span>1 cup · ready to log</span></div>
+        </div>
+        <p className="screen-line">Rice knew you were coming. One tap changes the spell.</p>
+      </article>
+      <article className="screen">
+        <div className="screen-top">The day leans</div>
+        <div className="screen-body mini-day">
+          <div className="mini-slot"><time>08:00</time><span>Breakfast</span></div>
+          <div className="mini-slot"><time>11:00</time><span>Snack</span></div>
+          <div className="mini-slot next"><time>13:30</time><span>Lunch</span><i>Next</i></div>
+          <div className="mini-slot"><time>19:30</time><span>Dinner</span></div>
+        </div>
+        <p className="screen-line">The diary already leans toward the next meal.</p>
+      </article>
+      <article className="screen">
+        <div className="screen-top">A tap on the shoulder</div>
+        <div className="screen-body toast-stage">
+          <div className="mini-toast"><b>Lunch is ready</b><span>13:30 · rice, dal, and a glass of water</span></div>
+        </div>
+        <p className="screen-line">At the exact minute, the day finds you.</p>
+      </article>
+    </div>
+    <div className="explain">
+      <article>
+        <span className="req">The value</span>
+        <h2>The hush before the wow</h2>
+        <p>The delight is a meal photo becoming real calories beside it, in the same breath. The library is already open. Today’s plan is already timed to the clock. The diary is already alive. From the first look to the day it goes live, the customer feels they would not have gotten this from any other team.</p>
+      </article>
+      <article>
+        <span className="req">Signature thinking</span>
+        <h2>The secret in the hand</h2>
+        <p>Others start with an empty form and ask the customer to type. The thing most people miss is that the answer is already in their hand: the plate. Read the photo on the device, pair it with USDA and Open Food Facts, and open the number beside the picture. Familiar before a single word is typed.</p>
+      </article>
+      <article className="wide">
+        <span className="req">Human signature moments</span>
+        <h2>Where a person leaves a signature</h2>
+        <p>Each moment changes what the customer trusts. The number is never locked. They can still say: this is my plate, and come back asking for this thinking again.</p>
+        <div className="beats">
+          <div><b>See</b><span>The result opens beside the photo, so trust starts in the first second.</span></div>
+          <div><b>Choose</b><span>Rice is already selected. One tap makes it theirs, so the library never feels empty.</span></div>
+          <div><b>Plan</b><span>The next meal glows from the clock, so the day feels prepared before they ask.</span></div>
+          <div><b>Remember</b><span>At the exact minute a note finds the top right, so the product stays with them after it goes live.</span></div>
+        </div>
+      </article>
+      <article>
+        <span className="req">The WOW factor</span>
+        <h2>The ten seconds that stay</h2>
+        <p>What they see is different: no empty screen, no blank form, a plate turning, a first meal chosen, lunch already marked Next. What they feel is that the day was prepared for them, and is still theirs to correct. That is the moment they remember.</p>
+      </article>
+      <article>
+        <span className="req">The AI opportunity</span>
+        <h2>What the quiet machine carries</h2>
+        <p>Today the browser names the food, public databases supply the real calories, and the photo never leaves the device. Push it further: let AI orchestrate the clock, the next meal, and the glass of water, so the person is free for the only part that cannot be copied, judging whether the number feels like their plate.</p>
+      </article>
+      <article className="wide">
+        <span className="req">Try the prototype</span>
+        <h2>Step into it</h2>
+        <p>Open Prototype. Drop a photo, or press Sample plate. Calories open in a window. The library starts on rice. The diary already has meals, and Future diary lays out John Doe’s day, water included. At the meal’s exact minute, the note appears at the top right. These figures are estimates, not medical advice.</p>
+      </article>
+    </div>
+  </section>;
 }
 
 function MealRow({ meal, onDelete }: { meal: Meal; onDelete: (id: string) => void }) {
